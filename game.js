@@ -1,19 +1,19 @@
 // Rules, computer player, drawing and touch. The device link lives in online.js.
 // Online, the device that created the game deals the cards and keeps the true state; the friend's device asks it to act.
-const $=i=>document.getElementById(i), KEY='nine-courts-game',PREF='nine-courts-prefs',VER=1;
+const $=i=>document.getElementById(i), KEY='nine-courts-game',PREF='nine-courts-prefs',VER=2;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const INKS=[['Purple','#7d2aa5'],['Blue','#1769e0'],['Green','#128a4a'],['Orange','#e8590c'],['Pink','#e0218a']];
 const LINES=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
 const FACE=['#e4572e','#1b998b','#2e6fdb','#8a3fb0'];
-const SKIPS={snail:'Snail',moon:'Sleepy moon',cloud:'Rain cloud',zero:'Zero'};
+const SKIPS={snail:'Snail',moon:'Sleepy moon',cloud:'Rain cloud',zero:'Zero',plus:'Plus two'};
 const rnd=n=>Math.floor(Math.random()*n), pick=a=>a[rnd(a.length)];
 const shuffle=a=>{for(let i=a.length;i>1;){const j=rnd(i--);[a[i],a[j]]=[a[j],a[i]]}return a};
 
 /* ---------- rules ---------- */
-const fullPile=()=>{ // 108 cards: 8 of each number, 36 skips
+const fullPile=()=>{ // 90 cards: 8 of each number, 9 skips, 9 plus twos
   const p=[];
   for(let n=1;n<=9;n++)for(let k=0;k<8;k++)p.push({n,c:k%4});
-  for(const [s,q] of [['zero',4],['snail',12],['moon',10],['cloud',10]])for(let k=0;k<q;k++)p.push({n:0,s,c:k%4});
+  for(const [s,q] of [['zero',1],['snail',3],['moon',3],['cloud',2],['plus',9]])for(let k=0;k<q;k++)p.push({n:0,s,c:k%4});
   return shuffle(p)};
 const winLine=b=>LINES.find(l=>b[l[0]]!==null&&b[l[0]]===b[l[1]]&&b[l[0]]===b[l[2]])||null;
 const count=p=>S.won.filter(w=>w===p).length;
@@ -60,29 +60,31 @@ const schedule=()=>{
   if(S.screen!=='game'||guest())return;
   const t=(ms,f)=>timer=setTimeout(f,ms);
   if(S.phase==='toss')t(1700,()=>{S.phase='draw';go()});
-  else if(S.phase==='skip')t(1900,()=>{next();go()});
+  else if(S.phase==='skip'||S.phase==='plus')t(1900,()=>{next();go()});
   else if(S.phase==='placed')t(1100,settle);
   else if(S.phase==='draw'&&isBot(S.turn))t(1500,draw);
   else if(S.phase==='place'&&isBot(S.turn))t(1300,()=>place(botCell(S.boards[S.card.n-1],S.level)))};
 const start=()=>{
   Object.assign(S,{screen:'game',boards:Array.from({length:9},()=>Array(9).fill(null)),won:Array(9).fill(null),
-    turn:rnd(2),phase:'toss',pile:fullPile(),used:[],card:null,d:0,last:null,undo:null});
+    turn:rnd(2),phase:'toss',pile:fullPile(),used:[],card:null,d:0,extra:0,by:null,last:null,undo:null});
   go()};
-const next=()=>{S.turn=1-S.turn;S.phase='draw'};
+const next=()=>{if(!S.extra)S.turn=1-S.turn;S.phase='draw'}; // extra: cards this player may still draw
 const draw=()=>{
   if(S.phase!=='draw')return;
   if(!S.pile.length){S.pile=shuffle(S.used);S.used=[]}
   S.card=S.pile.pop();S.d++;S.used.push(S.card);S.last=null;S.undo=null;
-  S.phase=S.card.n?'place':'skip';go()};
+  if(S.extra)S.extra--;
+  if(S.card.s==='plus')S.extra+=2;
+  S.phase=S.card.n?'place':S.card.s==='plus'?'plus':'skip';go()};
 const place=i=>{
   if(S.phase!=='place')return;
   const c=S.card.n-1,b=S.boards[c];if(b[i]!==null)return;
   S.undo=null;S.undo=isBot(S.turn)?null:JSON.stringify(S);
-  b[i]=S.turn;S.last=[c,i];
+  b[i]=S.turn;S.last=[c,i];S.by=S.turn;
   if(winLine(b))S.won[c]=S.turn;else if(!free(b).length)S.won[c]='draw';
-  if(S.won[c]!==null){ // a finished court takes its 8 cards and 4 skips out of play
+  if(S.won[c]!==null){ // a finished court takes its 8 cards, a skip and a plus two out of play
     S.pile=S.pile.filter(k=>k.n!==c+1);S.used=S.used.filter(k=>k.n!==c+1);
-    for(let q=0;q<4;q++){const from=S.used.some(k=>!k.n)?S.used:S.pile,j=from.findIndex(k=>!k.n);if(j>=0)from.splice(j,1)}}
+    for(const is of [k=>!k.n&&k.s!=='plus',k=>k.s==='plus']){const from=S.used.some(is)?S.used:S.pile,j=from.findIndex(is);if(j>=0)from.splice(j,1)}}
   S.phase='placed';go()};
 const settle=()=>{
   if(!open()||Math.abs(count(0)-count(1))>open())S.phase='over';else next();
@@ -103,15 +105,15 @@ const read=x=>{ // a checked copy, or null
   if(s.screen==='lobby')return s;
   if(!Array.isArray(x.boards)||x.boards.length!==9||!x.boards.every(b=>Array.isArray(b)&&b.length===9&&b.every(v=>v===null||v===0||v===1)))return null;
   if(!Array.isArray(x.won)||x.won.length!==9||!x.won.every(v=>[null,0,1,'draw'].includes(v)))return null;
-  if(!int(x.turn,0,1)||!['toss','draw','place','skip','placed','over'].includes(x.phase)||!int(x.d,0,1e6))return null;
-  if(x.card!==null&&!okCard(x.card)||['place','placed'].includes(x.phase)&&!x.card?.n||x.phase==='skip'&&!x.card)return null;
+  if(!int(x.turn,0,1)||!['toss','draw','place','skip','plus','placed','over'].includes(x.phase)||!int(x.d,0,1e6))return null;
+  if(x.card!==null&&!okCard(x.card)||['place','placed'].includes(x.phase)&&!x.card?.n||['skip','plus'].includes(x.phase)&&!x.card)return null;
   if(x.last!==null&&!(Array.isArray(x.last)&&x.last.length===2&&x.last.every(v=>int(v,0,8))))return null;
-  return Object.assign(s,{boards:x.boards.map(b=>[...b]),won:[...x.won],turn:x.turn,phase:x.phase,d:x.d,card:x.card&&cleanCard(x.card),last:x.last&&[...x.last],undo:!!x.undo})};
+  return Object.assign(s,{boards:x.boards.map(b=>[...b]),won:[...x.won],turn:x.turn,phase:x.phase,d:x.d,extra:int(x.extra,0,99)?x.extra:0,by:int(x.by,0,1)?x.by:null,card:x.card&&cleanCard(x.card),last:x.last&&[...x.last],undo:!!x.undo})};
 Online.pack=()=>{const {pile,used,undo,...s}=S;return {...s,undo:!!undo}}; // the friend never receives the order of the pile
 Online.read=read;
 Online.full=()=>S;
 Online.readFull=x=>{const s=read(x);if(!s||s.screen==='lobby')return s;
-  if(![x.pile,x.used].every(p=>Array.isArray(p)&&p.length<=108&&p.every(okCard)))return null;
+  if(!int(x.extra,0,99)||![x.pile,x.used].every(p=>Array.isArray(p)&&p.length<=108&&p.every(okCard)))return null;
   return Object.assign(s,{pile:x.pile.map(cleanCard),used:x.used.map(cleanCard),undo:typeof x.undo==='string'?x.undo:null})};
 Online.restore=s=>{S=s;schedule()};
 Online.liked=()=>({name:/^Player \d$/.test(P.names[0])?'Player 2':P.names[0],ink:P.inks[0]});
@@ -151,8 +153,9 @@ const ART={
   moon:'<path d="M62 28A34 34 0 1 0 80 82A30 30 0 0 1 62 28Z" fill="#ffc93c" stroke="#c9930d" stroke-width="2"/><path d="M30 62q5 5 10 0M34 76q6 4 11-1" fill="none" stroke="#231a24" stroke-width="3" stroke-linecap="round"/><g fill="#2e6fdb" font-family="Gochi Hand,cursive"><text x="66" y="58" font-size="22">z</text><text x="77" y="42" font-size="28">z</text></g>',
   cloud:'<path d="M26 70a15 15 0 0 1 2-30a21 21 0 0 1 40-4a17 17 0 0 1 6 34Z" fill="#9db7d6" stroke="#5d7da3" stroke-width="2"/><circle cx="42" cy="52" r="3" fill="#231a24"/><circle cx="60" cy="52" r="3" fill="#231a24"/><path d="M46 62q5-5 10 0" fill="none" stroke="#231a24" stroke-width="2.5" stroke-linecap="round"/><path d="M32 80l-4 12M50 80l-4 12M68 80l-4 12" stroke="#2e6fdb" stroke-width="4" stroke-linecap="round"/>'};
 const cardSvg=(k,cls='',st='')=>{
-  const open=`<svg class="card ${cls}" style="${st}" viewBox="0 0 100 142" role="img" aria-label="${k?(k.n?'Card '+k.n:SKIPS[k.s]+', skip'):'Card back'}">`;
+  const open=`<svg class="card ${cls}" style="${st}" viewBox="0 0 100 142" role="img" aria-label="${k?(k.n?'Card '+k.n:SKIPS[k.s]+(k.s==='plus'?', draw two more':', skip')):'Card back'}">`;
   if(!k)return open+'<rect width="100" height="142" rx="12" fill="#fffdf8"/><rect x="6" y="6" width="88" height="130" rx="8" fill="#d3222f"/><g stroke="#fffdf8" stroke-width="6" stroke-linecap="round" fill="none"><path d="M39 41Q38 70 40 101M61 41Q62 70 60 101M20 60Q50 58 80 60M20 82Q50 84 80 82"/></g></svg>';
+  if(k.s==='plus')return open+'<rect width="100" height="142" rx="12" fill="#fffdf8"/><rect x="5" y="5" width="90" height="132" rx="9" fill="#ffc93c"/><text x="47" y="80" text-anchor="middle" font-family="Gochi Hand,cursive" font-size="76" fill="#231a24">+2</text><g stroke="#231a24" stroke-width="2.5" fill="#fffdf8"><rect x="30" y="96" width="20" height="29" rx="4" transform="rotate(-9 40 110)"/><rect x="50" y="96" width="20" height="29" rx="4" transform="rotate(9 60 110)"/></g></svg>';
   if(!k.n)return open+`<rect width="100" height="142" rx="12" fill="#fffdf8"/><rect x="3" y="3" width="94" height="136" rx="10" fill="none" stroke="#b9a5b6" stroke-width="2"/>${ART[k.s]}<text x="50" y="126" text-anchor="middle" font-family="Gochi Hand,cursive" font-size="28" fill="#d3222f">Skip</text></svg>`;
   let dots='';
   for(let i=0;i<9;i++)dots+=`<rect x="${35+(i%3)*11}" y="${100+Math.floor(i/3)*11}" width="8" height="8" rx="2" fill="#fff" opacity="${i===k.n-1?1:.32}"/>`;
@@ -184,14 +187,16 @@ const render=()=>{
   if(key!==shownKey){$('shown').innerHTML=S.card?cardSvg(S.card,'flip'):'<div class="slot"></div>';shownKey=key}
   const who=name(t),act=canAct(),solo=t===me();
   const c=S.last?S.last[0]:0,done=S.last&&S.won[c]!==null;
+  const left=S.extra+(S.extra===1?' card':' cards');
   const text={
+    plus:[solo?'Two more cards!':who+' gets two more cards',S.extra>2?left+' to draw now':''],
     toss:['Tossing...','Who goes first?'],
-    draw:[solo?'Your turn':who+"'s turn",act?'Tap the pile to draw a card':isBot(t)?'Drawing a card':'Waiting for a card to be drawn'],
+    draw:[S.extra?(solo?'Draw again':who+' draws again'):solo?'Your turn':who+"'s turn",act&&S.extra?`Tap the pile, ${left} to go`:act?'Tap the pile to draw a card':isBot(t)?'Drawing a card':'Waiting for a card to be drawn'],
     place:['Court '+(S.card?.n||''),act?'Tap a yellow square':who+' is choosing a square'],
-    skip:[(solo?'You skip':who+' skips'),S.card&&!S.card.n?SKIPS[S.card.s]+' card, no mark this turn':''],
+    skip:[(solo?'You skip':who+' skips'),S.card&&!S.card.n?SKIPS[S.card.s]+' card, no mark'+(S.extra?`, but ${left} to go`:' this turn'):''],
     placed:done?(S.won[c]==='draw'?['Court '+(c+1)+' is a draw','Nobody gets it']:[solo?'You win court '+(c+1)+'!':who+' wins court '+(c+1)+'!','']):['Marked','']}[ph];
   $('say').textContent=text[0];$('sub').textContent=text[1];
-  $('undo').hidden=!(S.undo&&ph==='draw')||Online.on&&t===me()}; // online, only the one who just marked
+  $('undo').hidden=!(S.undo&&ph==='draw')||Online.on&&S.by!==me()}; // online, only the one who just marked
 // the parts that change when the link changes, without replaying any animation
 render.net=()=>{
   const on=Online.on,host=Online.host,friend=name(1-Math.max(0,me()));
@@ -214,7 +219,7 @@ const renderSetup=()=>{
   $('levels').hidden=S.mode!=='bot';$('join').hidden=!net;$('oops').textContent=oops;
   $('start').textContent=busy?'Connecting...':net?'Create a game':'Toss and start';$('start').disabled=busy;
   $('resume').hidden=!r||busy;if(r)$('resume').textContent='Carry on with game '+r.code;
-  $('fan').innerHTML=[{n:0,s:'moon',c:0},{n:2,c:0},{n:5,c:1},{n:9,c:2},{n:0,s:'snail',c:0}].map((k,i)=>cardSvg(k,'',`transform:rotate(${(i-2)*17}deg)`)).join('');
+  $('fan').innerHTML=[{n:0,s:'snail',c:0},{n:2,c:0},{n:5,c:1},{n:9,c:2},{n:0,s:'plus',c:0}].map((k,i)=>cardSvg(k,'',`transform:rotate(${(i-2)*17}deg)`)).join('');
   $('players').innerHTML=(net?[0]:[0,1]).map(p=>`<div class="who">${icon(p)}${isBot(p)?'<b>Computer</b>':`<input id="name${p}" maxlength="14" aria-label="${net?'Your name':'Name of player '+(p+1)}" value="${esc(S.names[p])}">`}<div class="inks" role="group" aria-label="Pen colour">${INKS.map(([n,c],i)=>`<button data-p="${p}" data-k="${i}" style="--c:${c}" aria-label="${n}" aria-pressed="${S.inks[p]===i}" ${!net&&S.inks[1-p]===i?'disabled':''}><i></i></button>`).join('')}</div></div>`).join('')};
 
 /* ---------- controls ---------- */
@@ -256,6 +261,6 @@ const s=peek(KEY),invite=Online.tidy(location.hash);
 if(invite)history.replaceState(null,'',location.pathname+location.search);
 S={screen:'setup',n:0,...structuredClone(P)};
 if(invite&&!Online.mine(invite))joinGame(invite); // a host who opens their own link just carries on hosting
-else if(!Online.back()&&s?.screen==='game'&&s.mode!=='net')S=s;
+else if(!Online.back()&&s?.screen==='game'&&s.mode!=='net'&&int(s.extra,0,99))S=s;
 render();schedule()}
 addEventListener('hashchange',()=>{if(Online.tidy(location.hash))location.reload()});
